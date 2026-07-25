@@ -100,10 +100,20 @@ into the default path used by the scripts:
 ```bash
 pip install -U huggingface_hub
 
-huggingface-cli download Lijiaxin0111/OpenD4RT \
+hf download Lijiaxin0111/OpenD4RT \
   --repo-type model \
   --include "checkpoints/OpenD4RT_32CLIP_9Dataset_NoAUG/opend4rt.ckpt" \
   --include "checkpoints/OpenD4RT_32CLIP_9Dataset_NoAUG/model.yaml" \
+  --local-dir .
+```
+
+The 32CLIP checkpoint is enough for the default smoke evaluation and demo
+visualization. Download the 48CLIP checkpoint only when you need the heavier
+48-frame variant:
+
+```bash
+hf download Lijiaxin0111/OpenD4RT \
+  --repo-type model \
   --include "checkpoints/OpenD4RT_48CLIP_9Mix_NoCropAUG/opend4rt.ckpt" \
   --include "checkpoints/OpenD4RT_48CLIP_9Mix_NoCropAUG/model.yaml" \
   --local-dir .
@@ -138,6 +148,64 @@ data/worldtrack_release/
   ds_mini/*.npz
 ```
 
+For a minimal local demo, downloading one PStudio sequence is sufficient:
+
+```bash
+pip install -U gdown
+mkdir -p data/worldtrack_release/pstudio_mini
+
+gdown "https://drive.google.com/uc?id=13ZlJ-U1qNPafVmYyiLN9kGY8Lk7Zyy_p" \
+  -O data/worldtrack_release/pstudio_mini/juggle_5.npz
+```
+
+If you want to smoke-test evaluation, download at least one `adt_mini` sequence
+or use the Google Drive folder command. Google Drive can occasionally rate-limit
+full-folder downloads, so the single-file demo path above is the fastest way to
+verify the viewer pipeline.
+
+## ✅ Local WSL Smoke Workflow
+
+The following commands were used to verify the released 32CLIP checkpoint on a
+single-GPU WSL setup without committing large artifacts to git.
+
+```bash
+cd ~/projects/Open-d4rt
+conda activate d4rt
+
+# 1) Verify the released checkpoint exists.
+ls -lh checkpoints/OpenD4RT_32CLIP_9Dataset_NoAUG/
+
+# 2) Run one small WorldTrack evaluation sequence.
+LIMIT_SEQS=1 \
+SUBSETS=adt_mini \
+OUTPUT_DIR=tmp/eval_smoke \
+QUERY_CHUNK_SIZE=1024 \
+DEVICE=cuda \
+bash run_eval_worldtrack.sh
+
+# 3) Build an interactive demo package from one PStudio sequence.
+DEMO_CASE=pstudio_mini/juggle_5.npz \
+OUTPUT_DIR=tmp/worldtrack_demo_juggle \
+bash run_build_worldtrack_demo.sh
+
+# 4) Serve the Viser viewer.
+pip install viser
+python vis/serve_demo_viser.py \
+  --root tmp/worldtrack_demo_juggle \
+  --port 8081
+```
+
+Open the viewer at:
+
+```text
+http://localhost:8081
+```
+
+The viewer exposes `play`, `loop`, `fps`, point-cloud display toggles, camera
+frustums, RGB frames, and predicted/ground-truth 3D track overlays. The local
+large files produced by this workflow are intentionally ignored by git:
+`checkpoints/`, `data/`, and `tmp/`.
+
 ## 🏋️ Training
 
 The main reproduction entrypoint for the 48-frame 9Mix run is:
@@ -167,8 +235,17 @@ test commands are documented in [docs/training.md](docs/training.md).
 Run a quick smoke test on one `adt_mini` sequence:
 
 ```bash
-LIMIT_SEQS=1 SUBSETS=adt_mini OUTPUT_DIR=tmp/eval_smoke bash run_eval_worldtrack.sh
+LIMIT_SEQS=1 \
+SUBSETS=adt_mini \
+OUTPUT_DIR=tmp/eval_smoke \
+QUERY_CHUNK_SIZE=1024 \
+DEVICE=cuda \
+bash run_eval_worldtrack.sh
 ```
+
+This laptop-friendly version keeps the same README smoke test but lowers the
+query chunk size from the default `4096` to `1024`, which is safer on smaller
+GPUs.
 
 Run the full WorldTrack evaluation:
 
