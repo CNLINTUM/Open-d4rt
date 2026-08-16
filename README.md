@@ -230,6 +230,48 @@ bash scripts/train_worldtrack_sota_ninemix_clip48_a_query_local_lr4e-6_8gpu.sh
 Full training setup, required checkpoints, dataset root overrides, and smoke
 test commands are documented in [docs/training.md](docs/training.md).
 
+### Local 1-GPU head-only adaptation
+
+For a laptop-scale experiment, this repository also supports
+parameter-efficient head-only adaptation. It initializes the released
+32-frame checkpoint, freezes the encoder, query embedder, and decoder, and
+optimizes only the multi-task prediction heads. This is **not** full-model
+training.
+
+The local PointOdyssey sample used this layout:
+
+```text
+data/pointodyssey/v2/
+  train/r4_new_f/{rgbs,depths,anno.npz}
+  test/scene_d78_0318_3rd/{rgbs,depths,anno.npz}
+```
+
+Inspect the exact command without starting training:
+
+```bash
+DRY_RUN=1 \
+POINTODYSSEY_ROOT=data/pointodyssey/v2 \
+TOTAL_STEPS=200 \
+QUERIES_PER_CLIP=64 \
+bash scripts/finetune_pointodyssey_heads_1gpu.sh
+```
+
+Run the 200-step local adaptation:
+
+```bash
+CUDA_VISIBLE_DEVICES=0 \
+POINTODYSSEY_ROOT=data/pointodyssey/v2 \
+TOTAL_STEPS=200 \
+QUERIES_PER_CLIP=64 \
+bash scripts/finetune_pointodyssey_heads_1gpu.sh
+```
+
+Outputs are written under `output/local_pointodyssey_heads/`. Datasets,
+downloaded archives, checkpoints, and generated outputs remain local and are
+excluded from git. See
+[docs/local_head_only_finetuning.md](docs/local_head_only_finetuning.md) for
+the exact scope, retained evidence, and controlled evaluation notes.
+
 ## 📊 Evaluation
 
 Run a quick smoke test on one `adt_mini` sequence:
@@ -279,6 +321,25 @@ SUBSETS=adt_mini LIMIT_SEQS=1 NUM_FRAMES=64 bash run_eval_worldtrack.sh
 ```
 
 ## 🏆 Results
+
+### Local head-only adaptation sanity check
+
+The released checkpoint and the locally adapted step-200 checkpoint were
+evaluated with the same settings on
+`adt_mini/Apartment_release_clean_seq131_0`: 32 frames, 565 queries (267
+dynamic), and `QUERY_CHUNK_SIZE=1024`.
+
+| Checkpoint | APD global | EPE global | APD global dynamic | EPE global dynamic |
+| --- | ---: | ---: | ---: | ---: |
+| Released 32-frame | 0.7596 | 0.4595 | 0.9813 | 0.0454 |
+| Local head-only, step 200 | 0.7611 | 0.4800 | 0.9828 | 0.0516 |
+
+The adapted heads slightly improved the threshold-based APD values but
+increased both mean endpoint errors. This mixed result is evidence that the
+local training, checkpoint loading, inference, evaluation, and visualization
+pipeline ran end to end; it is not evidence of a cross-domain benchmark
+improvement. The main limitations are the single-scene training set,
+PointOdyssey-to-WorldTrack domain shift, and head-only optimization.
 
 OpenD4RT_32CLIP_9Dataset_NoAUG detailed WorldTrack results:
 
