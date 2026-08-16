@@ -19,6 +19,10 @@ runtime:
   data_parallel: false
   train_prefetch_factor: 2
   debug_slow_stage_seconds: 20
+finetune:
+  # full: original repository behavior; heads: freeze the pretrained backbone and
+  # update only the lightweight multi-task prediction heads.
+  mode: full
 data:
   canonical_schema_doc: docs/data_schema.md
   clip_frames: 48

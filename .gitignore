@@ -11,6 +11,7 @@ venv/
 /output
 /output_read/
 /tmp
+/downloads
 
 # Model weights are distributed through Hugging Face, not this git repo.
 /checkpoints/**/*.ckpt

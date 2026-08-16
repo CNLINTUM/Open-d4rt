@@ -29,7 +29,7 @@ from torch.nn.parallel import DistributedDataParallel as DDP
 from src.core import apply_overrides, build_logger, load_checkpoint, load_yaml_config, seed_everything
 from src.data import build_dataloader
 from src.data.builder import _normalize_dataset_type, _resolve_mixture_sources
-from src.engine import Trainer
+from src.engine import Trainer, configure_finetuning
 from src.losses import build_loss
 from src.model import build_model
 
@@ -524,6 +524,20 @@ def main() -> int:
             logger.info("Expanded init tensors: %s", ", ".join(expanded_shape))
         if skipped_shape:
             logger.warning("Skipped init tensors with incompatible shapes: %s", "; ".join(skipped_shape[:20]))
+
+    finetune_summary = configure_finetuning(
+        model,
+        mode=str(train_cfg.get_path("finetune.mode", "full")),
+    )
+    logger.info(
+        "Fine-tuning configuration: mode=%s trainable=%d frozen=%d total=%d (%.6f%% trainable)",
+        finetune_summary["mode"],
+        finetune_summary["trainable_parameters"],
+        finetune_summary["frozen_parameters"],
+        finetune_summary["total_parameters"],
+        100.0 * finetune_summary["trainable_fraction"],
+    )
+    logger.info("Trainable tensors: %s", ", ".join(finetune_summary["trainable_tensors"]))
 
     use_data_parallel = bool(train_cfg.get_path("runtime.data_parallel", False))
     visible_gpus = int(torch.cuda.device_count())

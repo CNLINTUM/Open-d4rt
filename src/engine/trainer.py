@@ -185,6 +185,39 @@ def _infinite(loader: Iterable[Any]) -> Iterable[Any]:
         epoch += 1
 
 
+def configure_finetuning(model: torch.nn.Module, mode: str = "full") -> dict[str, Any]:
+    """Select trainable parameters for local fine-tuning.
+
+    ``full`` preserves the repository's original behavior. ``heads`` freezes the
+    encoder, query embedder, and decoder and updates only ``D4RTHeads``.
+    """
+    normalized = str(mode).strip().lower().replace("_", "-")
+    if normalized == "full":
+        model.requires_grad_(True)
+    elif normalized in {"heads", "heads-only"}:
+        model.requires_grad_(False)
+        heads = getattr(model, "heads", None)
+        if heads is None:
+            raise AttributeError("finetune.mode=heads requires model.heads")
+        heads.requires_grad_(True)
+        normalized = "heads"
+    else:
+        raise ValueError(f"Unsupported finetune.mode={mode!r}; expected 'full' or 'heads'")
+
+    total = sum(parameter.numel() for parameter in model.parameters())
+    trainable = sum(parameter.numel() for parameter in model.parameters() if parameter.requires_grad)
+    if trainable <= 0:
+        raise RuntimeError(f"finetune.mode={normalized!r} selected no trainable parameters")
+    return {
+        "mode": normalized,
+        "total_parameters": total,
+        "trainable_parameters": trainable,
+        "frozen_parameters": total - trainable,
+        "trainable_fraction": trainable / max(total, 1),
+        "trainable_tensors": [name for name, parameter in model.named_parameters() if parameter.requires_grad],
+    }
+
+
 class Trainer:
     def __init__(
         self,
@@ -236,10 +269,25 @@ class Trainer:
         self.model.to(self.device)
         self.loss_fn.to(self.device)
 
+        self.finetune_mode = str(train_cfg.get_path("finetune.mode", "full")).strip().lower()
+        self.trainable_parameters = [parameter for parameter in self.model.parameters() if parameter.requires_grad]
+        if not self.trainable_parameters:
+            raise RuntimeError("No trainable parameters remain after applying the fine-tuning configuration")
+        total_parameters = sum(parameter.numel() for parameter in self.model.parameters())
+        trainable_parameters = sum(parameter.numel() for parameter in self.trainable_parameters)
+        if self.rank == 0:
+            self.logger.info(
+                "Fine-tuning mode=%s trainable=%d total=%d (%.6f%%)",
+                self.finetune_mode,
+                trainable_parameters,
+                total_parameters,
+                100.0 * trainable_parameters / max(total_parameters, 1),
+            )
+
         optim_cfg = train_cfg["optimizer"]
         lr_cfg = optim_cfg["learning_rate"]
         self.optimizer = torch.optim.AdamW(
-            self.model.parameters(),
+            self.trainable_parameters,
             lr=float(lr_cfg.get("peak_lr", 1e-4)),
             weight_decay=float(optim_cfg.get("weight_decay", 0.03)),
         )
@@ -378,6 +426,17 @@ class Trainer:
 
     def _model_module(self) -> torch.nn.Module:
         return self.model.module if hasattr(self.model, "module") else self.model
+
+    def _set_training_mode(self) -> None:
+        """Restore training mode without enabling stochastic frozen backbones."""
+        self.model.train()
+        if self.finetune_mode in {"heads", "heads-only"}:
+            base_model = self._model_module()
+            for child_name, child in base_model.named_children():
+                if child_name == "heads":
+                    child.train()
+                else:
+                    child.eval()
 
     def _checkpoint_payload(self) -> dict[str, Any]:
         base_model = self._model_module()
@@ -781,7 +840,7 @@ class Trainer:
                         prefix="val_timing",
                     )
         finally:
-            eval_model.train()
+            self._set_training_mode()
         return total, count, metric_sums
 
     def _global_batches_for_sample_limit(self, loader: Any | None, max_samples_global: int) -> int:
@@ -897,7 +956,7 @@ class Trainer:
                 )
 
     def train(self) -> None:
-        self.model.train()
+        self._set_training_mode()
         train_iter = _infinite(self.train_loader)
         start = time.time()
         self._update_run_metadata(
@@ -967,7 +1026,7 @@ class Trainer:
             if self.grad_clip > 0:
                 t_stage = time.perf_counter()
                 self.scaler.unscale_(self.optimizer)
-                torch.nn.utils.clip_grad_norm_(self.model.parameters(), self.grad_clip)
+                torch.nn.utils.clip_grad_norm_(self.trainable_parameters, self.grad_clip)
                 stage_times["grad_clip"] = time.perf_counter() - t_stage
             t_stage = time.perf_counter()
             scaler_scale_before = float(self.scaler.get_scale()) if self.scaler.is_enabled() else 1.0
